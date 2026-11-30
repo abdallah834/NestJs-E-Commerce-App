@@ -5,7 +5,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  AdminAndResourceOptions,
   UploadApiOptions,
   UploadApiResponse,
   v2 as cloudinary,
@@ -14,8 +13,8 @@ import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 
-import { StorageApproachEnum, UploadApproachEnum } from '../../enums';
 import { IMulterFile } from 'src/common/interfaces';
+import { StorageApproachEnum, UploadApproachEnum } from '../../enums';
 
 /**
  * Cloudinary "type" replaces S3's ACL:
@@ -110,6 +109,7 @@ export class CloudinaryService {
       use_filename: false,
       unique_filename: false,
       overwrite: false,
+      allowed_formats: ['jpg', 'png'],
       ...(contentType ? { context: { content_type: contentType } } : {}),
     };
   }

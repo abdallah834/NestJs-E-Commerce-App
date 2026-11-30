@@ -2,10 +2,8 @@ import {
   Body,
   Controller,
   Delete,
-  FileTypeValidator,
   Get,
   Param,
-  ParseFilePipe,
   Patch,
   Post,
   Query,
@@ -13,9 +11,13 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { Auth, User } from 'src/common/decorators';
+import { PaginationDto } from 'src/common/dto';
 import { RoleEnums } from 'src/common/enums';
+import { CustomCacheInterceptor } from 'src/common/interceptors/cache.interceptor';
 import { IMulterFile, IPaginate, IProduct } from 'src/common/interfaces';
+import { ImageFieldsValidationPipe } from 'src/common/pipes/imageTypeValidation.pipe';
 import { cloudMulter, fileFieldValidation } from 'src/common/utils/multer';
 import type { hydratedUserDocument } from 'src/models';
 import { CreateProductDto } from './dto/create-product.dto';
@@ -24,15 +26,12 @@ import {
   UpdateProductParamsDto,
 } from './dto/update-product.dto';
 import { ProductService } from './product.service';
-import { PaginationDto } from 'src/common/dto';
-import { CustomCacheInterceptor } from 'src/common/interceptors/cache.interceptor';
-import { Throttle } from '@nestjs/throttler';
-import { FileFieldsValidationPipe } from 'src/common/pipes/validation.pipe';
 
 @Controller('product')
 export class ProductController {
   constructor(private readonly productService: ProductService) {}
   ///////////////////////////////// Creating a product
+  @Auth({ roles: [RoleEnums.ADMIN] })
   @UseInterceptors(
     FileFieldsInterceptor(
       [
@@ -42,12 +41,11 @@ export class ProductController {
       cloudMulter({ validation: fileFieldValidation.image }),
     ),
   )
-  @Auth({ roles: [RoleEnums.ADMIN] })
   @Post('create')
   create(
     @Body() createProductDto: CreateProductDto,
     @User() user: hydratedUserDocument,
-    @UploadedFiles(new FileFieldsValidationPipe())
+    @UploadedFiles(new ImageFieldsValidationPipe())
     files: { image: IMulterFile[]; gallery?: IMulterFile[] },
   ) {
     return this.productService.create(createProductDto, user, files);
@@ -70,14 +68,7 @@ export class ProductController {
     @Param() params: UpdateProductParamsDto,
     @Body() updateProductBody: UpdateProductDto,
     @User() user: hydratedUserDocument,
-    @UploadedFiles(
-      // in order for validation to work memory storage has to be used if not it will fail silently
-      new ParseFilePipe({
-        validators: [
-          new FileTypeValidator({ fileType: /^image\/(jpeg|jpg|png)$/ }),
-        ],
-      }),
-    )
+    @UploadedFiles(new ImageFieldsValidationPipe())
     files?: { image?: IMulterFile[]; gallery?: IMulterFile[] },
   ) {
     return await this.productService.update(

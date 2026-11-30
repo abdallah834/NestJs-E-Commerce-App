@@ -42,7 +42,7 @@ export class Product implements IProduct {
   discountPercentage?: number;
   @Prop({ type: Number, min: 0, max: 5 })
   rating?: number;
-  @Prop({ type: String, required: true, minLength: 4, maxLength: 6 })
+  @Prop({ type: String, required: true, minLength: 4, maxLength: 12 })
   referenceId!: string;
   @Prop({ type: String, required: true })
   image!: string;

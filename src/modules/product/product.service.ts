@@ -2,6 +2,7 @@ import { S3ServiceException } from '@aws-sdk/client-s3';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
@@ -22,11 +23,15 @@ import {
 } from './dto/update-product.dto';
 
 import { PaginationDto } from 'src/common/dto';
+import { CloudinaryService } from 'src/common/services/cloudinary';
 
 @Injectable()
 export class ProductService {
+  private readonly logger: Logger = new Logger(ProductService.name);
+
   constructor(
     private readonly s3Service: S3Service,
+    private readonly cloudinary: CloudinaryService,
     private readonly brandRepo: BrandRepo,
     private readonly categoryRepo: CategoryRepo,
     private readonly productRepo: ProductRepo,
@@ -47,15 +52,19 @@ export class ProductService {
   ): Promise<IProduct> {
     brandId = mongo.ObjectId.createFromHexString(brandId as string);
     categoryId = mongo.ObjectId.createFromHexString(categoryId as string);
-    const checkExistingBrandId = await this.brandRepo.findOne({
-      filter: { _id: brandId },
-    });
+    const [checkExistingBrandId, checkExistingCategoryId] = await Promise.all([
+      this.brandRepo.findOne({
+        filter: { _id: brandId },
+      }),
+      this.categoryRepo.findOne({
+        filter: { _id: categoryId },
+      }),
+    ]);
+
     if (!checkExistingBrandId) {
       throw new NotFoundException('Failed to find a matching brand');
     }
-    const checkExistingCategoryId = await this.categoryRepo.findOne({
-      filter: { _id: categoryId },
-    });
+
     if (!checkExistingCategoryId) {
       throw new NotFoundException('Failed to find a matching category');
     }
@@ -67,51 +76,70 @@ export class ProductService {
     ).toFixed(2);
     ///////// validating file buffer
     await verifyFileSignature(files.image[0], fileFieldValidation.image);
-    const referenceId = randomUUID().slice(0, 6);
+    const referenceId = randomUUID().slice(0, 12);
+    const folder = `Products/${referenceId}`;
 
-    let image: string;
-    let productGallery: string[] = [];
-
-    try {
-      image = await this.s3Service.uploadAsset({
-        file: files.image[0],
-        path: `Products/${referenceId}`,
-      });
-      if (files.gallery?.length) {
-        productGallery = await this.s3Service.uploadMultipleAssets({
-          files: files.gallery,
-          path: `Products/${referenceId}/gallery`,
-        });
+    const [mainResult, galleryResult] = await Promise.allSettled([
+      this.cloudinary.uploadAsset({
+        file: files.image?.[0],
+        path: folder,
+        type: 'upload', // public: product images are shown in the catalog
+        resourceType: 'image',
+      }),
+      files.gallery?.length
+        ? this.cloudinary.uploadMultipleAssets({
+            files: files.gallery,
+            path: `${folder}/gallery`,
+            type: 'upload',
+            resourceType: 'image',
+          })
+        : Promise.resolve<string[]>([]),
+    ]);
+    if (
+      mainResult.status === 'rejected' ||
+      galleryResult.status === 'rejected'
+    ) {
+      // log every failure (either upload, or both, can be the one that failed)
+      for (const result of [mainResult, galleryResult]) {
+        if (result.status === 'rejected') {
+          this.logger.error(
+            `Product asset upload failed (${referenceId})`,
+            result.reason instanceof Error
+              ? result.reason.stack
+              : String(result.reason),
+          );
+        }
       }
-    } catch (error) {
-      if (error instanceof S3ServiceException) {
-        throw new BadRequestException('Failed to upload product assets');
-      } else {
-        throw error;
-      }
+      await this.removeProductAssets(referenceId);
+      throw new BadRequestException('Failed to upload product assets');
     }
-
-    const product = await this.productRepo.createOne({
-      data: {
-        name,
-        description,
-        stock,
-        salePrice,
-        originalPrice,
-        finalPrice,
-        brandId,
-        categoryId,
-        referenceId,
-        image,
-        gallery: productGallery,
-        createdBy: user._id,
-      },
-    });
+    const image = mainResult.value.public_id;
+    const productGallery = galleryResult.value;
+    const product = await this.productRepo
+      .createOne({
+        data: {
+          name,
+          description,
+          stock,
+          salePrice,
+          originalPrice,
+          finalPrice,
+          brandId,
+          categoryId,
+          referenceId,
+          image,
+          gallery: productGallery,
+          createdBy: user._id,
+        },
+      })
+      .catch(async (error: unknown) => {
+        // in case of a db error we delete the files uploaded
+        await this.removeProductAssets(referenceId);
+        throw error;
+      });
 
     if (!product) {
-      await this.s3Service.deleteFolderByPrefix({
-        prefix: `Products/${referenceId}`,
-      });
+      await this.removeProductAssets(referenceId);
       throw new BadRequestException('Failed to create product');
     }
     return product.toJSON();
@@ -299,5 +327,19 @@ export class ProductService {
 
   remove(id: number) {
     return `This action removes a #${id} product`;
+  }
+  private async removeProductAssets(referenceId: string): Promise<void> {
+    try {
+      await this.cloudinary.deleteFolderByPrefix({
+        prefix: `Products/${referenceId}/`,
+        type: 'upload',
+        resourceTypes: ['image'],
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to clean up assets for product ${referenceId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
   }
 }

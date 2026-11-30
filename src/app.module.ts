@@ -1,25 +1,26 @@
+import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
+import { CacheModule } from '@nestjs/cache-manager';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { GraphQLModule } from '@nestjs/graphql';
 import { MongooseModule } from '@nestjs/mongoose';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { join } from 'path';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { NgrokService } from './common/services/ngrok/ngrok.service';
+import { SharedAuthenticationModule } from './common/sharedModules';
 import { AuthenticationModule } from './modules/auth/authentication.module';
 import { BrandModule } from './modules/brand/brand.module';
+import { CartModule } from './modules/cart/cart.module';
 import { CategoryModule } from './modules/category/category.module';
+import { CouponModule } from './modules/coupon/coupon.module';
 import { OrderModule } from './modules/order/order.module';
 import { ProductModule } from './modules/product/product.module';
-import { UserModule } from './modules/user/user.module';
-import { SharedAuthenticationModule } from './common/sharedModules';
-import { CacheModule } from '@nestjs/cache-manager';
-import { CartModule } from './modules/cart/cart.module';
-import { GraphQLModule } from '@nestjs/graphql';
-import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
-import { join } from 'path';
-import { CouponModule } from './modules/coupon/coupon.module';
 import { RealTimeModule } from './modules/realtime/realtime.module';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { APP_GUARD } from '@nestjs/core';
-import { NgrokService } from './common/services/ngrok/ngrok.service';
+import { UserModule } from './modules/user/user.module';
+
 @Module({
   // we mainly import modules here along with their imports ex:AuthenticationModule ---> AuthenticationController ---> AuthenticationService
 
@@ -49,7 +50,6 @@ import { NgrokService } from './common/services/ngrok/ngrok.service';
     CouponModule,
     OrderModule,
     CartModule,
-    OrderModule,
     BrandModule,
     RealTimeModule,
   ],

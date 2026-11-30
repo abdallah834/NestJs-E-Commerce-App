@@ -55,7 +55,7 @@ export class S3Service {
   }
   async uploadAsset({
     storageApproach = StorageApproachEnum.MEMORY,
-    Bucket = 'Social_App',
+    Bucket = 'E_commerce_App',
     path = 'General',
     file,
     ACL = ObjectCannedACL.private,
@@ -70,7 +70,7 @@ export class S3Service {
   }): Promise<string> {
     const command = new PutObjectCommand({
       Bucket: this.AWS_BUCKET_NAME ?? Bucket,
-      Key: `Social_App/${path}/${randomUUID()}__${file.originalname}`,
+      Key: `E_commerce_App/${path}/${randomUUID()}__${file.originalname}`,
       ACL,
       Body:
         storageApproach === StorageApproachEnum.MEMORY
@@ -86,7 +86,7 @@ export class S3Service {
   }
   async uploadLargeAssets({
     storageApproach = StorageApproachEnum.DISK,
-    Bucket = 'Social_App',
+    Bucket = 'E_commerce_App',
     path = 'General',
     file,
     ACL = ObjectCannedACL.private,
@@ -105,7 +105,7 @@ export class S3Service {
       client: this.client,
       params: {
         Bucket: this.AWS_BUCKET_NAME ?? Bucket,
-        Key: `Social_App/${path}/${randomUUID()}__${file.originalname}`,
+        Key: `E_commerce_App/${path}/${randomUUID()}__${file.originalname}`,
         ACL,
         Body:
           storageApproach === StorageApproachEnum.MEMORY
@@ -188,7 +188,7 @@ export class S3Service {
   }): Promise<{ url: string; Key: string }> {
     const command = new PutObjectCommand({
       Bucket,
-      Key: `Social_App/${path}/${randomUUID()}__${originalName}`,
+      Key: `E_commerce_App/${path}/${randomUUID()}__${originalName}`,
       ContentType,
     });
     const url = await getSignedUrl(this.client, command, {
@@ -235,7 +235,7 @@ export class S3Service {
   }
   ///////////// getting and deleting assets
   async getAsset({
-    Bucket = 'Social_App',
+    Bucket = 'E_commerce_App',
     Key,
   }: {
     Bucket?: string | undefined;
@@ -255,7 +255,7 @@ export class S3Service {
     return await this.client.send(command);
   }
   async deleteMultipleAssets({
-    Bucket = 'Social_App',
+    Bucket = 'E_commerce_App',
     Keys,
   }: {
     Bucket?: string | undefined;
@@ -277,7 +277,7 @@ export class S3Service {
     return await this.client.send(command);
   }
   async deleteAsset({
-    Bucket = 'Social_App',
+    Bucket = 'E_commerce_App',
     Key,
   }: {
     Bucket?: string | undefined;
@@ -295,7 +295,7 @@ export class S3Service {
     return await this.client.send(command);
   }
   async listFolderDir({
-    Bucket = 'Social_App',
+    Bucket = 'E_commerce_App',
     prefix,
   }: {
     Bucket?: string | undefined;
@@ -303,7 +303,7 @@ export class S3Service {
   }): Promise<ListObjectsV2CommandOutput> {
     const command = new ListObjectsV2Command({
       Bucket,
-      Prefix: `Social_App/${prefix}`,
+      Prefix: `E_commerce_App/${prefix}`,
     });
     if (!prefix) {
       throw new InternalServerErrorException(
@@ -313,7 +313,7 @@ export class S3Service {
     return await this.client.send(command);
   }
   async deleteFolderByPrefix({
-    Bucket = 'Social_App',
+    Bucket = 'E_commerce_App',
     prefix,
   }: {
     Bucket?: string | undefined;

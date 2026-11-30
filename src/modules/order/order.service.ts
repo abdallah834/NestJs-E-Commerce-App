@@ -192,7 +192,7 @@ export class OrderService {
               subTotal,
               discountPercentage,
               ...(orderCoupon ? { couponId: orderCoupon._id } : {}),
-              orderId: randomUUID().slice(0, 6),
+              orderId: randomUUID().slice(0, 12),
               createdBy: user._id,
               products: orderedProducts,
               idempotencyKey,
