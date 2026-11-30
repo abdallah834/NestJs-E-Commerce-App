@@ -1,4 +1,3 @@
-import { S3ServiceException } from '@aws-sdk/client-s3';
 import {
   BadRequestException,
   Injectable,
@@ -10,7 +9,7 @@ import { mongo } from 'mongoose';
 import slugify from 'slugify';
 import { IMulterFile, IPaginate, IProduct } from 'src/common/interfaces';
 import { BrandRepo, CategoryRepo, ProductRepo } from 'src/common/repository';
-import { S3Service } from 'src/common/services';
+
 import {
   fileFieldValidation,
   verifyFileSignature,
@@ -22,6 +21,7 @@ import {
   UpdateProductParamsDto,
 } from './dto/update-product.dto';
 
+import { UploadApiResponse } from 'cloudinary';
 import { PaginationDto } from 'src/common/dto';
 import { CloudinaryService } from 'src/common/services/cloudinary';
 
@@ -30,7 +30,6 @@ export class ProductService {
   private readonly logger: Logger = new Logger(ProductService.name);
 
   constructor(
-    private readonly s3Service: S3Service,
     private readonly cloudinary: CloudinaryService,
     private readonly brandRepo: BrandRepo,
     private readonly categoryRepo: CategoryRepo,
@@ -50,24 +49,7 @@ export class ProductService {
     user: hydratedUserDocument,
     files: { image: IMulterFile[]; gallery?: IMulterFile[] },
   ): Promise<IProduct> {
-    brandId = mongo.ObjectId.createFromHexString(brandId as string);
-    categoryId = mongo.ObjectId.createFromHexString(categoryId as string);
-    const [checkExistingBrandId, checkExistingCategoryId] = await Promise.all([
-      this.brandRepo.findOne({
-        filter: { _id: brandId },
-      }),
-      this.categoryRepo.findOne({
-        filter: { _id: categoryId },
-      }),
-    ]);
-
-    if (!checkExistingBrandId) {
-      throw new NotFoundException('Failed to find a matching brand');
-    }
-
-    if (!checkExistingCategoryId) {
-      throw new NotFoundException('Failed to find a matching category');
-    }
+    await this.checkProductDetails(brandId as string, categoryId as string);
 
     const finalPrice = Number(
       discountPercentage
@@ -144,27 +126,20 @@ export class ProductService {
     }
     return product.toJSON();
   }
-  private async deleteProductAttachments(image?: string, gallery?: string[]) {
+  private async deleteProductAttachments(
+    image?: string,
+    gallery: string[] = [],
+  ) {
+    const Keys = [image, ...gallery].filter((id): id is string => !!id);
+    if (!Keys.length) return;
     try {
-      const imageKeys: { Key: string }[] = [];
-      if (image) {
-        imageKeys.push({ Key: image });
-      } else if (gallery?.length) {
-        imageKeys.push(
-          ...gallery.map((pGallery) => {
-            return { Key: pGallery };
-          }),
-        );
-      }
-      await this.s3Service.deleteMultipleAssets({ Keys: imageKeys });
+      await this.cloudinary.deleteMultipleAssets({ Keys });
     } catch (error) {
-      if (error instanceof S3ServiceException) {
-        throw new BadRequestException(
-          'Failed to delete multiple product assets',
-        );
-      } else {
-        throw error;
-      }
+      // a failed cleanup shouldn't fail the request
+      this.logger.error(
+        'Failed to delete product assets',
+        error instanceof Error ? error.stack : String(error),
+      );
     }
   }
   async findAll({
@@ -212,78 +187,77 @@ export class ProductService {
     user: hydratedUserDocument,
     files?: { image?: IMulterFile[]; gallery?: IMulterFile[] },
   ) {
-    if (brandId) {
-      brandId = mongo.ObjectId.createFromHexString(brandId as string);
-    }
-    if (categoryId) {
-      categoryId = mongo.ObjectId.createFromHexString(categoryId as string);
-    }
-    ///////////////////// checking existing product
+    await this.checkProductDetails(brandId as string, categoryId as string);
+    // only look up brand/category when they're actually being changed
     const existingProduct = await this.productRepo.findOne({
       filter: { _id: productId, paranoid: false },
     });
+
     if (!existingProduct) {
       throw new NotFoundException('Failed to find a matching product');
     }
-    ///////////////////// checking existing brand and category
-    const checkExistingBrandId = await this.brandRepo.findOne({
-      filter: { _id: brandId },
-    });
-    if (!checkExistingBrandId) {
-      throw new NotFoundException("Failed to find product's brand");
-    }
-    const checkExistingCategoryId = await this.categoryRepo.findOne({
-      filter: { _id: categoryId },
-    });
-    if (!checkExistingCategoryId) {
-      throw new NotFoundException("Failed to find product's category");
-    }
-    let finalPrice: number = existingProduct.finalPrice;
-    //////////////// all values are strings
-    if (originalPrice || discountPercentage || salePrice) {
-      originalPrice ??= existingProduct.originalPrice;
-      discountPercentage ??= existingProduct.discountPercentage;
-      salePrice ??= existingProduct.salePrice;
 
-      if (salePrice < originalPrice) {
+    // ---------- pricing ----------
+    let pricing: Record<string, number> = {};
+    if (originalPrice || discountPercentage || salePrice) {
+      const original = Number(originalPrice ?? existingProduct.originalPrice);
+      const discount = Number(
+        discountPercentage ?? existingProduct.discountPercentage,
+      );
+      const sale = Number(salePrice ?? existingProduct.salePrice);
+
+      if (sale < original) {
         throw new BadRequestException(
           "salePrice can't be less than originalPrice",
         );
       }
-      finalPrice = discountPercentage
-        ? salePrice - (salePrice * discountPercentage) / 100
-        : salePrice;
+      pricing = {
+        originalPrice: original,
+        discountPercentage: discount,
+        salePrice: sale,
+        finalPrice: discount ? sale - (sale * discount) / 100 : sale,
+      };
     }
-    let image: string = existingProduct.image;
-    if (files?.image?.length) {
-      try {
-        image = await this.s3Service.uploadAsset({
+
+    // ---------- uploads (Cloudinary) ----------
+    const folder = `Products/${existingProduct.referenceId}`;
+    let newImage: string | undefined;
+    let newGallery: string[] = [];
+
+    try {
+      if (files?.image?.length) {
+        const uploaded = await this.cloudinary.uploadAsset({
           file: files.image[0],
-          path: `Products/${existingProduct.referenceId}`,
+          path: folder,
         });
-      } catch (error) {
-        if (error instanceof S3ServiceException) {
-          throw new BadRequestException('Failed to upload product assets');
-        } else {
-          throw error;
+        newImage = uploaded.public_id;
+      }
+
+      if (files?.gallery?.length) {
+        const results = await Promise.allSettled(
+          files.gallery.map((file) =>
+            this.cloudinary.uploadAsset({ file, path: `${folder}/gallery` }),
+          ),
+        );
+        // keep whatever succeeded so it can be cleaned up if anything failed
+        newGallery = results
+          .filter(
+            (r): r is PromiseFulfilledResult<UploadApiResponse> =>
+              r.status === 'fulfilled',
+          )
+          .map((r) => r.value.public_id);
+
+        if (results.some((r) => r.status === 'rejected')) {
+          throw new Error('One or more gallery uploads failed');
         }
       }
+    } catch (error) {
+      await this.deleteProductAttachments(newImage, newGallery);
+      this.logger.error('Cloudinary upload failed', error);
+      throw new BadRequestException('Failed to upload product assets');
     }
-    let productGallery: string[] = existingProduct.gallery || [];
-    if (files?.gallery?.length) {
-      try {
-        productGallery = await this.s3Service.uploadMultipleAssets({
-          files: productGallery as unknown as IMulterFile[],
-          path: `Products/${existingProduct.referenceId}/gallery`,
-        });
-      } catch (error) {
-        if (error instanceof S3ServiceException) {
-          throw new BadRequestException('Failed to upload product assets');
-        } else {
-          throw error;
-        }
-      }
-    }
+
+    // ---------- update ----------
     const updatedProduct = await this.productRepo.findOneAndUpdate({
       filter: { _id: productId, paranoid: false },
       update: [
@@ -293,35 +267,42 @@ export class ProductService {
             ...(description ? { description } : {}),
             ...(brandId ? { brandId } : {}),
             ...(categoryId ? { categoryId } : {}),
-            ...(stock ? { stock } : {}),
-            discountPercentage,
-            originalPrice,
-            salePrice,
-            finalPrice,
-            image,
-            // whenever we want to remove an old value and replace it with a newer one we use setUnion
-            gallery: {
-              $setUnion: [
-                { $setDifference: ['$gallery', removeGallery] },
-                productGallery,
-              ],
-            },
+            ...(stock !== undefined ? { stock } : {}),
+            ...pricing,
+            ...(newImage ? { image: newImage } : {}),
+            ...(removeGallery.length || newGallery.length
+              ? {
+                  gallery: {
+                    $setUnion: [
+                      {
+                        $setDifference: [
+                          { $ifNull: ['$gallery', []] },
+                          removeGallery,
+                        ],
+                      },
+                      newGallery,
+                    ],
+                  },
+                }
+              : {}),
             updatedBy: user._id,
           },
         },
       ],
     });
+
     if (!updatedProduct) {
-      await this.deleteProductAttachments(
-        !files?.image?.length ? image : undefined,
-        productGallery,
-      );
-      throw new BadRequestException('Failed to create product');
+      // roll back only what this request uploaded
+      await this.deleteProductAttachments(newImage, newGallery);
+      throw new BadRequestException('Failed to update product');
     }
+
+    // remove the assets that were replaced or removed
     await this.deleteProductAttachments(
-      files?.image?.length ? image : undefined,
+      newImage ? existingProduct.image : undefined,
       removeGallery,
     );
+
     return updatedProduct.toJSON();
   }
 
@@ -340,6 +321,28 @@ export class ProductService {
         `Failed to clean up assets for product ${referenceId}`,
         error instanceof Error ? error.stack : String(error),
       );
+    }
+  }
+  private async checkProductDetails(brandId: string, categoryId: string) {
+    if (brandId || categoryId) {
+      const [checkExistingBrandId, checkExistingCategoryId] = await Promise.all(
+        [
+          this.brandRepo.findOne({
+            filter: { _id: mongo.ObjectId.createFromHexString(brandId) },
+          }),
+          this.categoryRepo.findOne({
+            filter: { _id: mongo.ObjectId.createFromHexString(categoryId) },
+          }),
+        ],
+      );
+
+      if (!checkExistingBrandId) {
+        throw new NotFoundException('Failed to find a matching brand');
+      }
+
+      if (!checkExistingCategoryId) {
+        throw new NotFoundException('Failed to find a matching category');
+      }
     }
   }
 }

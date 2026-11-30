@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { BrandRepo, CategoryRepo, ProductRepo } from 'src/common/repository';
-import { S3Service } from 'src/common/services';
 import { CloudinaryModule } from 'src/common/services/cloudinary';
 import { BrandModel, CategoryModel, ProductModel } from 'src/models';
 import { ProductController } from './product.controller';
@@ -15,7 +14,6 @@ import { ProductService } from './product.service';
     CategoryRepo,
     BrandRepo,
     ProductRepo,
-    S3Service,
     ProductResolver,
   ],
 })

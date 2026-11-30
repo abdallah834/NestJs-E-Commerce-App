@@ -27,7 +27,7 @@ export type CloudinaryResourceType = 'image' | 'video' | 'raw' | 'auto';
 // the SDK's Admin API methods are typed as Promise<any>
 export type ApiResponse = Record<string, unknown>;
 
-const ROOT_FOLDER = 'Social_App';
+const ROOT_FOLDER = 'E-Commerce_app';
 // Admin API allows at most 100 public ids per delete_resources call
 const DELETE_BATCH_SIZE = 100;
 
