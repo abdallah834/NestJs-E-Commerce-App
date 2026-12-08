@@ -59,7 +59,7 @@
     "jest": "^30.5.2",
     "jsonwebtoken": "^9.0.3",
     "mongodb": "^7.9.0",
-    "mongoose": "^9.12.1",
+    "mongoose": "^9.12.2",
     "multer": "^2.5.0",
     "nodemailer": "^10.0.9",
     "reflect-metadata": "^0.2.2",
